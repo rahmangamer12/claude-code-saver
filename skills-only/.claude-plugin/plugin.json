@@ -1,0 +1,11 @@
+{
+  "name": "usage-saver-skills",
+  "version": "2.1.0",
+  "description": "Stop hitting your Claude usage limit: /save and /recall keep per-project memory across /clear and new chats, plus a token audit that finds what is eating your usage.",
+  "author": { "name": "rahmangamer12" },
+  "homepage": "https://github.com/rahmangamer12/claude-code-saver",
+  "repository": "https://github.com/rahmangamer12/claude-code-saver",
+  "license": "MIT",
+  "keywords": ["tokens", "usage-limit", "memory", "context", "save"],
+  "icon": "./.claude-plugin/icon.png"
+}
