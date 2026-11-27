@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// claude-code-saver installer: npx claude-code-saver            -> install / update everything (Claude Code + claude.ai zips)
+// claude-code-saver installer: npx claude-code-saver            -> install / update everything (Claude Code + claude.ai zips
+//                                                                  + Codex/Cursor/Gemini CLI/Antigravity if found)
+//                       npx claude-code-saver --agents=codex,cursor -> pick the other agents yourself (--no-agents: none)
 //                       npx claude-code-saver --yes      -> same, and open the claude.ai Skills page without asking
 //                       npx claude-code-saver --zips     -> only write the claude.ai skill zips into the current folder
 //                       npx claude-code-saver --uninstall -> remove hooks + kit files (skills kept unless --purge)
@@ -19,7 +21,9 @@ const SCRIPT = path.join(CLAUDE, 'scripts', 'ck_state.js');
 const META = path.join(CLAUDE, 'state', 'claude-code-saver.json');
 const ZIPDIR = path.join(CLAUDE, 'claude-code-saver-zips');
 const SKILLS_URL = 'https://claude.ai/settings/capabilities';
-const SKILLS = ['save', 'yaad', 'kharcha'];
+const SKILLS = ['save', 'recall', 'token-audit'];
+// v1 names, renamed in v2. On update they are moved to ~/.claude/skill-backups, never deleted.
+const OLD_SKILLS = ['yaad', 'kharcha'];
 const args = process.argv.slice(2);
 const has = (f) => args.includes(f);
 const log = (s) => console.log('  ' + s);
@@ -48,20 +52,108 @@ const cmd = () => `node "${SCRIPT.replace(/\\/g, '/')}"`;
 // Old hooks this kit replaces (the earlier python autosave and the global CURRENT.md loader).
 const isOurs = (h) => /ck_state\.js|autosave\.py|state\/CURRENT\.md|state\\CURRENT\.md/.test((h && h.command) || '');
 
-function stripOurs(s) {
-  for (const ev of Object.keys(s.hooks || {})) {
-    s.hooks[ev] = s.hooks[ev]
-      .map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !isOurs(h)) }))
-      .filter((g) => g.hooks.length);
-    if (!s.hooks[ev].length) delete s.hooks[ev];
+// Works on both hook shapes: grouped ({matcher, hooks:[...]}, Claude/Codex/Gemini) and flat ({command}, Cursor).
+function stripHooks(map) {
+  for (const ev of Object.keys(map || {})) {
+    if (!Array.isArray(map[ev])) continue;
+    map[ev] = map[ev]
+      .map((g) => (g && Array.isArray(g.hooks) ? { ...g, hooks: g.hooks.filter((h) => !isOurs(h)) } : g))
+      .filter((g) => (g && Array.isArray(g.hooks) ? g.hooks.length : !isOurs(g)));
+    if (!map[ev].length) delete map[ev];
   }
 }
+const stripOurs = (s) => stripHooks(s.hooks);
 function addHook(s, ev, matcher, timeout) {
   s.hooks = s.hooks || {};
   s.hooks[ev] = s.hooks[ev] || [];
   const g = { hooks: [{ type: 'command', command: cmd(), timeout }] };
   if (matcher) g.matcher = matcher;
   s.hooks[ev].unshift(g);
+}
+
+// ---- other coding agents: they get the same per-project memory at session start, plus /save and /recall ----
+// Each one is touched only if its config folder exists, or if it is named with --agents=a,b.
+const H = os.homedir();
+const AGENT_SKILLS = ['save', 'recall']; // token-audit reads Claude Code's own files, so it stays Claude-only
+const AGENTS = {
+  codex: {
+    label: 'Codex', file: path.join(H, '.codex', 'hooks.json'), detect: path.join(H, '.codex'), skills: path.join(H, '.agents', 'skills'),
+    add: (j, c) => { j.hooks = j.hooks || {}; (j.hooks.SessionStart = j.hooks.SessionStart || []).unshift({ matcher: 'startup|resume', hooks: [{ type: 'command', command: c, timeout: 30 }] }); },
+    strip: (j) => stripHooks(j.hooks),
+  },
+  cursor: {
+    label: 'Cursor', file: path.join(H, '.cursor', 'hooks.json'), detect: path.join(H, '.cursor'), skills: null, // Cursor already reads ~/.claude/skills
+    add: (j, c) => { j.version = j.version || 1; j.hooks = j.hooks || {}; (j.hooks.sessionStart = j.hooks.sessionStart || []).unshift({ command: c }); },
+    strip: (j) => stripHooks(j.hooks),
+  },
+  gemini: {
+    label: 'Gemini CLI', file: path.join(H, '.gemini', 'settings.json'), detect: path.join(H, '.gemini', 'settings.json'), skills: path.join(H, '.gemini', 'skills'),
+    add: (j, c) => { j.hooks = j.hooks || {}; (j.hooks.SessionStart = j.hooks.SessionStart || []).unshift({ matcher: '*', hooks: [{ type: 'command', command: c, timeout: 5000 }] }); },
+    strip: (j) => stripHooks(j.hooks),
+  },
+  antigravity: {
+    label: 'Antigravity', file: path.join(H, '.gemini', 'config', 'hooks.json'), detect: path.join(H, '.gemini', 'config'), skills: path.join(H, '.gemini', 'config', 'skills'),
+    add: (j, c) => { j['claude-code-saver'] = { SessionStart: [{ type: 'command', command: c, timeout: 30 }] }; },
+    strip: (j) => { delete j['claude-code-saver']; },
+  },
+};
+function pickAgents() {
+  if (has('--no-agents')) return [];
+  const i = args.findIndex((a) => a === '--agents' || a.startsWith('--agents='));
+  if (i >= 0) {
+    const v = args[i].includes('=') ? args[i].split('=')[1] : args[i + 1] || '';
+    const ids = v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+    for (const x of ids) if (!AGENTS[x]) log(`unknown agent "${x}" skipped (known: ${Object.keys(AGENTS).join(', ')})`);
+    return ids.filter((x) => AGENTS[x]);
+  }
+  return Object.keys(AGENTS).filter((id) => fs.existsSync(AGENTS[id].detect));
+}
+// Parse, back up, change, write. A file that is not valid JSON is never overwritten.
+function editAgentFile(a, fn) {
+  let j = {};
+  if (fs.existsSync(a.file)) {
+    try { j = JSON.parse(fs.readFileSync(a.file, 'utf8') || '{}'); } catch {
+      log(`${a.label}: ${a.file} is not valid JSON, left alone (fix it and run again)`);
+      return false;
+    }
+    fs.copyFileSync(a.file, a.file + '.bak-claude-code-saver-' + Date.now());
+  }
+  fn(j);
+  fs.mkdirSync(path.dirname(a.file), { recursive: true });
+  fs.writeFileSync(a.file, JSON.stringify(j, null, 2));
+  return true;
+}
+function installAgents(prevAgents) {
+  const done = [];
+  for (const id of pickAgents()) {
+    const a = AGENTS[id];
+    const c = `${cmd()} SessionStart --agent=${id}`;
+    if (!editAgentFile(a, (j) => { a.strip(j); a.add(j, c); })) continue;
+    if (a.skills) for (const k of AGENT_SKILLS) {
+      const dst = path.join(a.skills, k);
+      if (fs.existsSync(dst) && !prevAgents.includes(id) && !has('--force')) {
+        const old = path.join(CLAUDE, 'skill-backups', `${id}-${k}-${Date.now()}`);
+        fs.mkdirSync(path.dirname(old), { recursive: true });
+        fs.renameSync(dst, old);
+        log(`${a.label}: your old ${k} skill kept at ${old}`);
+      } else fs.rmSync(dst, { recursive: true, force: true });
+      copyDir(path.join(ROOT, 'kit', 'skills', k), dst);
+    }
+    log(`${a.label}: memory at session start (${a.file})` + (a.skills ? ` + /save, /recall in ${a.skills}` : ' + /save, /recall (reads ~/.claude/skills)'));
+    done.push(id);
+  }
+  if (done.includes('codex')) log('Codex asks you to trust a new hook once: say yes the first time it shows.');
+  if (!done.length && !has('--no-agents')) log('other agents: none found (Codex, Cursor, Gemini CLI, Antigravity). Add later with --agents=codex,cursor');
+  return done;
+}
+function uninstallAgents(meta) {
+  for (const id of Object.keys(AGENTS)) {
+    const a = AGENTS[id];
+    let txt = ''; try { txt = fs.readFileSync(a.file, 'utf8'); } catch { continue; }
+    if (/ck_state\.js|claude-code-saver/.test(txt) && editAgentFile(a, a.strip)) log(`${a.label}: hook removed`);
+    if (has('--purge') && a.skills && (meta.agents || []).includes(id))
+      for (const k of AGENT_SKILLS) fs.rmSync(path.join(a.skills, k), { recursive: true, force: true });
+  }
 }
 
 // ---- claude.ai skill zips, built from kit/skills so they never drift from the Claude Code skills ----
@@ -134,13 +226,15 @@ async function main() {
   }
 
   if (has('--uninstall')) {
+    const meta = readJSON(META, {});
+    uninstallAgents(meta);
     const s = readSettings(); backup(); stripOurs(s);
     if (s.env && s.env.CLAUDE_CODE_SUBAGENT_MODEL === 'sonnet') delete s.env.CLAUDE_CODE_SUBAGENT_MODEL;
     if (s.env && s.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW === '150k') delete s.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
     fs.writeFileSync(SETTINGS, JSON.stringify(s, null, 2));
     for (const f of [SCRIPT, META]) try { fs.unlinkSync(f); } catch {}
     fs.rmSync(ZIPDIR, { recursive: true, force: true });
-    if (has('--purge')) for (const k of SKILLS) fs.rmSync(path.join(CLAUDE, 'skills', k), { recursive: true, force: true });
+    if (has('--purge')) for (const k of [...SKILLS, ...OLD_SKILLS]) fs.rmSync(path.join(CLAUDE, 'skills', k), { recursive: true, force: true });
     console.log('claude-code-saver removed. Your state files in ~/.claude/state/projects are kept.');
     return;
   }
@@ -165,6 +259,15 @@ async function main() {
     copyDir(path.join(ROOT, 'kit', 'skills', k), dst);
     log('skill: /' + k);
   }
+  // Only skills this kit installed (prev.version set) are moved; a stranger's yaad/kharcha is left alone.
+  if (prev.version) for (const k of OLD_SKILLS) {
+    const dst = path.join(CLAUDE, 'skills', k);
+    if (!fs.existsSync(dst)) continue;
+    const old = path.join(CLAUDE, 'skill-backups', k + '-' + Date.now());
+    fs.mkdirSync(path.dirname(old), { recursive: true });
+    fs.renameSync(dst, old);
+    log(`old skill /${k} renamed in v2; moved to ${old}`);
+  }
   const s = readSettings(); backup(); stripOurs(s);
   addHook(s, 'SessionStart', 'startup|clear|compact|resume', 10);
   addHook(s, 'PreCompact', 'auto|manual', 20);
@@ -183,20 +286,24 @@ async function main() {
   fs.writeFileSync(SETTINGS, JSON.stringify(s, null, 2));
   log('hooks: SessionStart, PreCompact, SessionEnd, UserPromptSubmit');
   log('auto-update: once a day the hook checks npm and Claude offers the update (CK_NO_UPDATE_CHECK=1 turns it off)');
+
+  // 1b. Codex, Cursor, Gemini CLI, Antigravity (only the ones on this machine, or --agents=...)
+  const agents = installAgents(prev.agents || []);
+
   fs.mkdirSync(path.dirname(META), { recursive: true });
-  fs.writeFileSync(META, JSON.stringify({ version: VERSION, installed: new Date().toISOString(), latest: VERSION, lastCheck: Date.now() }, null, 2));
+  fs.writeFileSync(META, JSON.stringify({ version: VERSION, installed: new Date().toISOString(), latest: VERSION, lastCheck: Date.now(), agents: [...new Set([...(prev.agents || []), ...agents])] }, null, 2));
 
   // 2. claude.ai web / Claude desktop chat: zips ready to upload
   writeZips(ZIPDIR);
   log('claude.ai skill zips: ' + ZIPDIR);
 
   console.log('\nDone. Restart Claude Code (and any long-running sessions) so the new settings apply.');
-  console.log('Use /save before /clear, /yaad to pick up, /kharcha to find waste.\n');
+  console.log('Use /save before /clear, /recall to pick up, /token-audit to find waste.\n');
 
   if (await ask('Open the claude.ai Skills page and the zips folder now, for web/desktop chat? [Y/n] ')) {
     openThing(SKILLS_URL);
     openThing(ZIPDIR);
-    console.log('\nOn claude.ai: Skills → Upload skill → drag save.zip, then yaad.zip, then kharcha.zip.');
+    console.log('\nOn claude.ai: Skills → Upload skill → drag save.zip, then recall.zip, then token-audit.zip.');
     console.log('(If the page does not show Skills, go to Settings → Capabilities.)');
   } else {
     console.log('For claude.ai web/desktop chat later: upload the three zips in ' + ZIPDIR);

@@ -1,14 +1,14 @@
 ---
-name: yaad
-description: Yaad karo hum kahan the — restore working context cheaply after a /clear, a compact, a crash or a new day. Answers kahan the hum, aaj kya kiya tha, continue karo, where were we, what was I doing. Reads one small file and stops. Use instead of searching the disk to rebuild context.
+name: recall
+description: Restore working context cheaply after a /clear, a compact, a crash or a new day. Answers "where were we", "what was I doing", "continue", "pick up where we left off" (also "kahan the hum", "continue karo"). Reads one small file and stops. Use instead of searching the disk to rebuild context.
 ---
 
-# /yaad — get oriented for the fewest tokens possible
+# /recall — get oriented for the fewest tokens possible
 
 The point of this skill is to **stop early**.
 
 ## Step 1 — the state is probably already in context
-In Claude Code the SessionStart hook already printed this project's state ("=== Pichli dafa kahan the ==="). If you can see it, answer from it: 3-6 lines on what we were doing, what is done, what is next. Then ask whether to continue. Open nothing.
+In Claude Code the SessionStart hook already printed this project's state ("=== Last session ==="). If you can see it, answer from it: 3-6 lines on what we were doing, what is done, what is next. Then ask whether to continue. Open nothing.
 
 ## Step 2 — read the file once
 If it is not in context, read `~/.claude/state/projects/<slug>.md` (`<slug>` = working directory with every non-letter/digit replaced by `-`). Top part = the last /save; the AUTO part = the hook's note of the last asks, files touched and last reply. Answer from it and stop.

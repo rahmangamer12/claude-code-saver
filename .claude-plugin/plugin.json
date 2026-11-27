@@ -1,0 +1,11 @@
+{
+  "name": "usage-saver",
+  "version": "2.1.0",
+  "description": "Stop hitting your Claude Code usage limit: per-project memory that survives /clear, auto-save hooks, and a token audit. Zero-token hooks.",
+  "author": { "name": "rahmangamer12" },
+  "homepage": "https://github.com/rahmangamer12/claude-code-saver",
+  "repository": "https://github.com/rahmangamer12/claude-code-saver",
+  "license": "MIT",
+  "keywords": ["tokens", "usage-limit", "memory", "context", "save"]
+}
+

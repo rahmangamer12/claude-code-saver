@@ -38,9 +38,10 @@ if (process.argv[2] === 'check-update') {
 }
 function updateNote() {
   const m = readMeta();
-  if (!m || process.env.CK_NO_UPDATE_CHECK === '1') return;
+  if (!m || process.env.CK_NO_UPDATE_CHECK === '1') return '';
+  let note = '';
   if (m.latest && m.version && newer(m.latest, m.version))
-    console.log(`[claude-code-saver] Naya version ${m.latest} aa gaya hai (laga hua ${m.version}). User ko ek line mein batao aur poocho "update karun?"; haan kahe to chalao: npx -y claude-code-saver@latest`);
+    note = `[claude-code-saver] New version ${m.latest} is out (installed ${m.version}). Tell the user in one line and ask "update now?"; if yes run: npx -y claude-code-saver@latest`;
   if (!m.lastCheck || Date.now() - m.lastCheck > 864e5) {
     m.lastCheck = Date.now(); writeMeta(m);
     try {
@@ -48,10 +49,11 @@ function updateNote() {
         { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } catch {}
   }
+  return note;
 }
 
 function readStdin() {
-  try { return JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { return {}; }
+  try { return JSON.parse(fs.readFileSync(0, 'utf8').replace(/^﻿/, '').trim() || '{}'); } catch { return {}; }
 }
 const slug = (p) => String(p || process.cwd()).replace(/[^A-Za-z0-9]/g, '-');
 const stamp = () => {
@@ -109,30 +111,49 @@ function stateFile(cwd) {
   return path.join(DIR, slug(cwd) + '.md');
 }
 
+// Other agents (Codex, Cursor, Gemini CLI, Antigravity) call this with --agent=<id>.
+// They share the same state files; each wants the session-start text in its own JSON shape.
+const AGENT = ((process.argv.find((a) => a.startsWith('--agent=')) || '').slice(8) || 'claude').toLowerCase();
+const argEv = process.argv.slice(2).find((a) => !a.startsWith('--')) || '';
 const d = readStdin();
-const ev = d.hook_event_name || process.argv[2] || '';
-const cwd = d.cwd || process.cwd();
+let ev = String(d.hook_event_name || d.hookEventName || argEv || '');
+ev = ev.charAt(0).toUpperCase() + ev.slice(1); // Cursor uses camelCase (sessionStart)
+const cwd = d.cwd || (d.workspace_roots || [])[0] || (d.workspacePaths || [])[0] || process.cwd();
 const file = stateFile(cwd);
+
+function emit(text) {
+  if (!text) return;
+  const out = {
+    claude: () => text,
+    codex: () => JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } }),
+    cursor: () => JSON.stringify({ additional_context: text }),
+    gemini: () => JSON.stringify({ hookSpecificOutput: { additionalContext: text } }),
+    antigravity: () => JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }),
+  }[AGENT];
+  process.stdout.write((out ? out() : text) + '\n');
+}
 
 if (ev === 'SessionStart') {
   let txt = '';
-  try { txt = fs.readFileSync(file, 'utf8'); } catch {}
-  console.log(`[claude-kit] Is project ki state file: ${file}`);
-  console.log('/save isi file ka upar wala hissa likhta hai; /yaad isi ko padhta hai.');
-  if (txt.trim()) {
-    console.log('=== Pichli dafa kahan the ===');
-    console.log(txt.length > SHOW ? txt.slice(0, SHOW) + '\n…(baqi file mein)' : txt);
-  }
-  updateNote();
+  try { txt = fs.readFileSync(file, 'utf8').replace(/^﻿/, ''); } catch {}
+  const out = [`[claude-kit] State file for this project: ${file}`,
+    '/save writes the top part of this file; /recall reads it.'];
+  if (txt.trim()) out.push('=== Last session ===', txt.length > SHOW ? txt.slice(0, SHOW) + '\n…(rest in file)' : txt);
+  const note = updateNote();
+  if (note) out.push(note);
+  emit(out.join('\n'));
   process.exit(0);
 }
+
+// Auto-save and the token warning read Claude Code's transcript format, so other agents stop here.
+if (AGENT !== 'claude') process.exit(0);
 
 const lines = d.transcript_path ? tailLines(d.transcript_path) : [];
 
 if (ev === 'UserPromptSubmit') {
   const { tokens } = parse(lines.slice(-400));
   if (tokens > WARN)
-    console.log(`[claude-kit] Context ~${Math.round(tokens / 1000)}k tokens: har message mehnga ho raha hai. Ye kaam khatam kar ke /save phir /clear karo (state yaad rahegi).`);
+    console.log(`[claude-kit] Context ~${Math.round(tokens / 1000)}k tokens: every message is getting expensive. Finish this task, then /save and /clear (state is kept).`);
   process.exit(0);
 }
 

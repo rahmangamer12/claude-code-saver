@@ -1,7 +1,7 @@
 {
   "name": "claude-code-saver",
-  "version": "1.1.0",
-  "description": "Stop hitting your Claude Code usage limit. Cuts token use ~50-80% with a 150k auto-compact window, per-project memory that survives /clear, Sonnet subagents and a usage audit. One command: npx claude-code-saver",
+  "version": "2.1.0",
+  "description": "Stop hitting your Claude Code usage limit. Cuts token use ~50-80% with a 150k auto-compact window, per-project memory that survives /clear, Sonnet subagents and a usage audit. The same memory works in Codex, Cursor, Gemini CLI and Antigravity. One command: npx claude-code-saver",
   "bin": {
     "claude-code-saver": "bin/install.js"
   },
@@ -31,6 +31,11 @@
     "memory",
     "cost",
     "ai-coding",
+    "codex",
+    "cursor",
+    "gemini-cli",
+    "antigravity",
+    "agent-skills",
     "cli"
   ],
   "license": "MIT",

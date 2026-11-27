@@ -1,13 +1,13 @@
 ---
 name: save
-description: Kaam ka state save karo taake /clear, compact ya band karne par kuch na khoye. Use when the user says save karo, clear karne laga hoon, band kar raha hoon, yaad rakho kahan the, handoff, bas aaj ke liye — and proactively when a piece of work reaches a natural stopping point, before a long or risky operation, or when a hook says the context is getting heavy. In claude.ai web / Claude desktop chat, also run it on your own when a task finishes or the chat gets long.
+description: Save this project's working state so nothing is lost on /clear, a compact or closing the session. Use when the user says save, I'm about to clear, I'm closing, remember where we are, handoff, done for today (also "save karo", "band kar raha hoon") — and proactively when a piece of work reaches a natural stopping point, before a long or risky operation, or when a hook says the context is getting heavy. In claude.ai web / Claude desktop chat, also run it on your own when a task finishes or the chat gets long.
 ---
 
 # /save — freeze this project's state in one small file
 
 ## Where to write
 
-**Claude Code (terminal / desktop / IDE):** the project's own state file. The SessionStart hook prints its path at the top of every session ("Is project ki state file: …"). If you cannot see it, build it yourself:
+**Claude Code (terminal / desktop / IDE):** the project's own state file. The SessionStart hook prints its path at the top of every session ("State file for this project: …"). If you cannot see it, build it yourself:
 `~/.claude/state/projects/<slug>.md`, where `<slug>` is the working directory with every non-letter/digit replaced by `-`
 (e.g. `F:\Work\Shop Site` → `F--Work-Shop-Site.md`).
 
@@ -20,7 +20,7 @@ If the file does not exist, just write the top part.
 - a task in this chat is finished, or the user says they are stopping;
 - the chat has run long (about 25 messages), so the next one should start fresh.
 
-After the box, one line: "Ye block Project instructions mein paste kar do (ya naye chat ke pehle message mein), agli chat `/yaad` se yahin se shuru hogi."
+After the box, one line: "Paste this block into your Project instructions (or the first message of a new chat); the next chat picks up from here with `/recall`."
 
 ## What goes in (60 lines maximum, hard cap)
 

@@ -1,0 +1,15 @@
+{
+  "name": "usage-saver",
+  "description": "Token-saving memory and hooks for Claude Code.",  "description": "Token-saving memory and hooks for Claude Code.",
+  "owner": { "name": "rahmangamer12" },
+  "plugins": [
+    {
+      "name": "usage-saver",
+      "source": "./",
+      "description": "Per-project memory that survives /clear + auto-save hooks + token audit. Cuts usage-limit hits.",
+      "version": "2.1.0"
+    }
+  ]
+}
+
+
